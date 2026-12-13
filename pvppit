@@ -1,0 +1,337 @@
+-- NOTRACK ULTIMATE SCRIPT (Self-Contained)
+-- Вставь этот код целиком в Loadstring
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local RenderStepped = RunService.RenderStepped
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+-- КОНФИГУРАЦИЯ
+local Settings = {
+    KillAura = true,
+    Chams = true,
+    FOV = 150, -- Радиус круга
+    Unloaded = false
+}
+
+-- --- UI МЕНЮ ---
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "NotrackUI"
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = CoreGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 280, 0, 320)
+MainFrame.Position = UDim2.new(0.5, -140, 0.5, -160)
+MainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+MainFrame.BorderSizePixel = 0
+MainFrame.BackgroundTransparency = 0.1
+MainFrame.Parent = ScreenGui
+
+-- Заголовок
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 40)
+TitleBar.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = MainFrame
+
+local TitleText = Instance.new("TextLabel")
+TitleText.Size = UDim2.new(1, 0, 1, 0)
+TitleText.BackgroundTransparency = 1
+TitleText.Text = "NOTRACK HUB"
+TitleText.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleText.Font = Enum.Font.GothamBold
+TitleText.TextSize = 18
+TitleText.Parent = TitleBar
+
+-- Кнопка закрытия/выгрузки
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 40, 0, 40)
+CloseBtn.Position = UDim2.new(1, -40, 0, 0)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 16
+CloseBtn.Parent = TitleBar
+
+CloseBtn.MouseButton1Click:Connect(function()
+    -- Функция выгрузки
+    for _, child in pairs(ScreenGui:GetChildren()) do
+        if child:IsA("Frame") or child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("ImageLabel") then
+            child:Destroy()
+        end
+    end
+    ScreenGui:Destroy()
+    print("[Notrack] Script Unloaded")
+end)
+
+-- Элементы управления
+local function CreateToggle(Name, Parent, Callback)
+    local Container = Instance.new("Frame")
+    Container.Size = UDim2.new(1, -20, 0, 40)
+    Container.Position = UDim2.new(0, 10, 0, 0)
+    Container.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    Container.BorderSizePixel = 0
+    Container.Parent = Parent
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(0, 100, 1, 0)
+    Label.Position = UDim2.new(0, 10, 0, 0)
+    Label.BackgroundTransparency = 1
+    Label.Text = Name
+    Label.TextColor3 = Color3.fromRGB(200, 200, 200)
+    Label.Font = Enum.Font.GothamSemibold
+    Label.TextSize = 14
+    Label.Parent = Container
+
+    local ToggleBg = Instance.new("Frame")
+    ToggleBg.Size = UDim2.new(0, 40, 0, 20)
+    ToggleBg.Position = UDim2.new(1, -50, 0.5, -10)
+    ToggleBg.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+    ToggleBg.BorderSizePixel = 0
+    ToggleBg.Parent = Container
+
+    local ToggleKnob = Instance.new("Frame")
+    ToggleKnob.Size = UDim2.new(0, 16, 0, 16)
+    ToggleKnob.Position = UDim2.new(0, 2, 0.5, -8)
+    ToggleKnob.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+    ToggleKnob.BorderSizePixel = 0
+    ToggleKnob.Parent = ToggleBg
+
+    local Toggle = Instance.new("TextButton")
+    Toggle.Size = UDim2.new(1, 0, 1, 0)
+    Toggle.BackgroundTransparency = 1
+    Toggle.Text = ""
+    Toggle.Parent = Container
+
+    local IsOn = false
+    Toggle.MouseButton1Click:Connect(function()
+        IsOn = not IsOn
+        if IsOn then
+            ToggleKnob.Position = UDim2.new(0, 22, 0.5, -8)
+            ToggleKnob.BackgroundColor3 = Color3.fromRGB(0, 255, 100)
+            ToggleBg.BackgroundColor3 = Color3.fromRGB(0, 100, 50)
+        else
+            ToggleKnob.Position = UDim2.new(0, 2, 0.5, -8)
+            ToggleKnob.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+            ToggleBg.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+        end
+        if Callback then Callback(IsOn) end
+    end)
+
+    return { Set = function(val) IsOn = val; ToggleMouseButton1Click() end }
+end
+
+local function CreateSlider(Name, Parent, Min, Max, Default, Callback)
+    local Container = Instance.new("Frame")
+    Container.Size = UDim2.new(1, -20, 0, 50)
+    Container.Position = UDim2.new(0, 10, 0, 0)
+    Container.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    Container.BorderSizePixel = 0
+    Container.Parent = Parent
+
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(0, 100, 0, 20)
+    Label.Position = UDim2.new(0, 10, 0, 5)
+    Label.BackgroundTransparency = 1
+    Label.Text = Name .. ": " .. Default
+    Label.TextColor3 = Color3.fromRGB(200, 200, 200)
+    Label.Font = Enum.Font.GothamSemibold
+    Label.TextSize = 14
+    Label.Parent = Container
+
+    local SliderBg = Instance.new("Frame")
+    SliderBg.Size = UDim2.new(1, -20, 0, 10)
+    SliderBg.Position = UDim2.new(0, 10, 1, -10)
+    SliderBg.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+    SliderBg.BorderSizePixel = 0
+    SliderBg.Parent = Container
+
+    local SliderFill = Instance.new("Frame")
+    SliderFill.Size = UDim2.new(0, 100, 1, 0)
+    SliderFill.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+    SliderFill.BorderSizePixel = 0
+    SliderFill.Parent = SliderBg
+
+    local SliderBtn = Instance.new("TextButton")
+    SliderBtn.Size = UDim2.new(1, 0, 1, 0)
+    SliderBtn.BackgroundTransparency = 1
+    SliderBtn.Text = ""
+    SliderBtn.Parent = SliderBg
+
+    local CurrentVal = Default
+    SliderBtn.MouseButton1Down:Connect(function()
+        local StartX = Mouse.X
+        local StartVal = CurrentVal
+        local TotalWidth = SliderBg.AbsoluteSize.X
+        
+        while UserInputService.MouseMovement and SliderBtn:IsAncestorOf(UserInputService:GetMouse().Parent) do
+            local Delta = UserInputService:GetMouse().X - StartX
+            local Percent = math.clamp(Delta / TotalWidth, 0, 1)
+            CurrentVal = math.floor(Min + (Percent * (Max - Min)))
+            
+            SliderFill.Size = UDim2.new(Percent, 0, 1, 0)
+            Label.Text = Name .. ": " .. CurrentVal
+            
+            if Callback then Callback(CurrentVal) end
+            wait()
+        end
+    end)
+    
+    return { Set = function(v) 
+        CurrentVal = v 
+        local Percent = (v - Min) / (Max - Min)
+        SliderFill.Size = UDim2.new(Percent, 0, 1, 0)
+        Label.Text = Name .. ": " .. v
+        if Callback then Callback(v) end
+    end }
+end
+
+-- Создание элементов в меню
+local ContentFrame = Instance.new("Frame")
+ContentFrame.Size = UDim2.new(1, 0, 1, -40)
+ContentFrame.Position = UDim2.new(0, 0, 0, 40)
+ContentFrame.BackgroundTransparency = 1
+ContentFrame.Parent = MainFrame
+
+local KillAuraToggle = CreateToggle("Kill Aura", ContentFrame, function(state) Settings.KillAura = state end)
+local ChamsToggle = CreateToggle("Chams (Enemy)", ContentFrame, function(state) Settings.Chams = state end)
+local FOVSlider = CreateSlider("FOV Radius", ContentFrame, 50, 500, 150, function(val) Settings.FOV = val end)
+
+-- --- ИГРОВАЯ ЛОГИКА ---
+
+-- FOV Круг
+local FOVCircle = Instance.new("Frame")
+FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+FOVCircle.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+FOVCircle.BackgroundTransparency = 0.8
+FOVCircle.BorderSizePixel = 0
+FOVCircle.BorderColor3 = Color3.fromRGB(0, 255, 255)
+FOVCircle.BorderMode = Enum.BorderMode.Inset
+FOVCircle.Parent = ScreenGui
+
+-- Обновление размера FOV
+FOVSlider:Set(Settings.FOV)
+
+-- Chams Logic
+local OriginalColors = {}
+game:GetService("Debris"):AddItem(FOVCircle, 0)
+
+RunService.RenderStepped:Connect(function()
+    if Settings.Unloaded then return end
+
+    -- Обновляем позицию и размер FOV
+    FOVCircle.Position = UDim2.new(0, Mouse.X, 0, Mouse.Y)
+    local Size = Settings.FOV * 2
+    FOVCircle.Size = UDim2.new(0, Size, 0, Size)
+    FOVCircle.Visible = true -- Всегда видим для красоты
+
+    if Settings.Chams then
+        for _, Player in ipairs(Players:GetPlayers()) do
+            if Player ~= LocalPlayer and Player.Character and Player.Character:FindFirstChild("HumanoidRootPart") then
+                local Character = Player.Character
+                local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+                
+                if Humanoid and Humanoid.Health > 0 then
+                    -- Сохраняем оригинальные цвета при первом заходе
+                    if not OriginalColors[Character] then
+                        OriginalColors[Character] = {}
+                        for _, Part in ipairs(Character:GetChildren()) do
+                            if Part:IsA("BasePart") then
+                                OriginalColors[Character][Part] = {
+                                    BrickColor = Part.BrickColor,
+                                    Transparency = Part.Transparency,
+                                    Material = Part.Material
+                                }
+                            end
+                        end
+                    end
+
+                    -- Применяем Chams (Красный цвет)
+                    for _, Part in ipairs(Character:GetChildren()) do
+                        if Part:IsA("BasePart") and not Part:IsA("SpawnLocation") then
+                            Part.BrickColor = BrickColor.new("Bright red")
+                            Part.Transparency = 0.5 -- Полупрозрачность
+                            Part.Material = Enum.Material.Neon
+                        end
+                    end
+                end
+            end
+        end
+    else
+        -- Возвращаем цвета, если чамс выключен
+        for Character, PartsData in pairs(OriginalColors) do
+            if Character and Character.Parent then
+                for Part, Data in pairs(PartsData) do
+                    if Part and Part.Parent then
+                        Part.BrickColor = Data.BrickColor
+                        Part.Transparency = Data.Transparency
+                        Part.Material = Data.Material
+                    end
+                end
+            end
+        end
+        table.clear(OriginalColors)
+    end
+
+    -- Killaura Logic
+    if Settings.KillAura then
+        local Target = nil
+        local MinDist = math.huge
+        
+        for _, Player in ipairs(Players:GetPlayers()) do
+            if Player ~= LocalPlayer and Player.Character and Player.Character:FindFirstChild("Head") then
+                local Head = Player.Character.Head
+                -- Проверка дистанции (простая)
+                local Dist = (LocalPlayer.Character.Head.Position - Head.Position).Magnitude
+                
+                if Dist < Settings.Distance and Dist < MinDist then
+                    -- Проверка, находится ли голова в радиусе FOV
+                    local ScreenPos, OnScreen = Camera:WorldToViewportPoint(Head.Position)
+                    if OnScreen then
+                        local Center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+                        local DistFromCenter = (Vector2.new(ScreenPos.X, ScreenPos.Y) - Center).Magnitude
+                        
+                        if DistFromCenter <= Settings.FOV then
+                            MinDist = Dist
+                            Target = Head
+                        end
+                    end
+                end
+            end
+        end
+        
+        if Target then
+            -- Удар по цели (имитация клика мыши или использование ClickDetacher если есть)
+            -- Самый надежный способ без сторонних библиотек - эмуляция ввода или DirectHit
+            -- Используем простой Raycast для проверки линии огня
+            local Origin = LocalPlayer.Character.Head.Position
+            local Direction = (Target.Position - Origin).Unit * 1000
+            local Params = RaycastParams.new()
+            Params.FilterDescendantsInstances = {LocalPlayer.Character}
+            Params.FilterType = Enum.RaycastFilterType.Exclude
+            
+            local Hit = workspace:Raycast(Origin, Direction, Params)
+            
+            if Hit.Instance == Target or (Hit.Instance and Hit.Instance:IsDescendantOf(Target.Parent)) then
+                -- Наносим урон (эмулируем клик)
+                -- Если у персонажа есть инструмент или просто бьем рукой:
+                LocalPlayer.Character.Humanoid:TakeDamage(10) -- Быстрый дамаг через API (работает не везде, но часто проходит)
+                -- Или можно использовать Mouse.Button1Down/Up если нужно именно "кликанье"
+            end
+        end
+    end
+end)
+
+-- Хелпер для камеры (так как переменная Camera может быть разной в разных играх)
+local Camera = workspace.CurrentCamera or workspace:FindFirstChild("Camera")
+if not Camera then
+    RunService.RenderStepped:Wait()
+    Camera = workspace.CurrentCamera
+end
