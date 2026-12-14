@@ -1,337 +1,851 @@
--- NOTRACK ULTIMATE SCRIPT (Self-Contained)
--- Вставь этот код целиком в Loadstring
+--[[
+    Pit PvP — @deashou1 private
+    Client-side GUI script. LocalScript context (executor).
+    Tabs: Combat (KillAura, Aimbot) / ESP (Chams) / Movement (Speed + Bypass) / Settings (config + unload)
+    Toggle menu: RightShift
+]]
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local RenderStepped = RunService.RenderStepped
-local LocalPlayer = Players.LocalPlayer
-local Mouse = LocalPlayer:GetMouse()
-local CoreGui = game:GetService("CoreGui")
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
+-- ============================================================
+-- SERVICES
+-- ============================================================
+local Players            = game:GetService("Players")
+local RunService         = game:GetService("RunService")
+local UserInputService   = game:GetService("UserInputService")
+local TweenService       = game:GetService("TweenService")
+local CoreGui            = game:GetService("CoreGui")
+local LocalPlayer        = Players.LocalPlayer
+local Camera             = workspace.CurrentCamera
 
--- КОНФИГУРАЦИЯ
-local Settings = {
-    KillAura = true,
-    Chams = true,
-    FOV = 150, -- Радиус круга
-    Unloaded = false
+-- ============================================================
+-- CONFIG (defaults — everything is editable in the GUI too)
+-- ============================================================
+local Config = {
+    -- Combat
+    KillAura         = false,
+    KillAuraRange    = 18,
+    KillAuraDelay    = 0.12,
+    KillAuraTeamCheck = false,
+    Aimbot           = false,
+    AimbotSmooth     = 0.25,
+    AimbotFOV        = 120,
+    AimbotPart       = "Head",
+
+    -- ESP / Chams
+    Chams            = false,
+    ChamsMode        = "Highlight",   -- "Highlight" or "Material"
+    ChamsFill        = Color3.fromRGB(255, 40, 40),
+    ChamsOutline     = Color3.fromRGB(255, 255, 255),
+    ChamsFillAlpha   = 0.45,
+    ChamsThroughWalls = true,
+
+    -- Movement
+    Speed            = 16,
+    SpeedEnabled     = false,
+    SpeedBypass      = false,
 }
 
--- --- UI МЕНЮ ---
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "NotrackUI"
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = CoreGui
+-- ============================================================
+-- STATE / CLEANUP REGISTRY
+-- ============================================================
+local Connections = {}
+local Running     = true
+local Highlights  = {}    -- [player] = Highlight
+local SavedMats   = {}    -- [player] = { [BasePart] = {Material, Color} }
+local UI          = {}
 
-local MainFrame = Instance.new("Frame")
-MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 280, 0, 320)
-MainFrame.Position = UDim2.new(0.5, -140, 0.5, -160)
-MainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
-MainFrame.BorderSizePixel = 0
-MainFrame.BackgroundTransparency = 0.1
-MainFrame.Parent = ScreenGui
+local function addConn(conn)
+    table.insert(Connections, conn)
+    return conn
+end
 
--- Заголовок
-local TitleBar = Instance.new("Frame")
-TitleBar.Size = UDim2.new(1, 0, 0, 40)
-TitleBar.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
-TitleBar.BorderSizePixel = 0
-TitleBar.Parent = MainFrame
-
-local TitleText = Instance.new("TextLabel")
-TitleText.Size = UDim2.new(1, 0, 1, 0)
-TitleText.BackgroundTransparency = 1
-TitleText.Text = "NOTRACK HUB"
-TitleText.TextColor3 = Color3.fromRGB(255, 255, 255)
-TitleText.Font = Enum.Font.GothamBold
-TitleText.TextSize = 18
-TitleText.Parent = TitleBar
-
--- Кнопка закрытия/выгрузки
-local CloseBtn = Instance.new("TextButton")
-CloseBtn.Size = UDim2.new(0, 40, 0, 40)
-CloseBtn.Position = UDim2.new(1, -40, 0, 0)
-CloseBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
-CloseBtn.Text = "X"
-CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-CloseBtn.Font = Enum.Font.GothamBold
-CloseBtn.TextSize = 16
-CloseBtn.Parent = TitleBar
-
-CloseBtn.MouseButton1Click:Connect(function()
-    -- Функция выгрузки
-    for _, child in pairs(ScreenGui:GetChildren()) do
-        if child:IsA("Frame") or child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("ImageLabel") then
-            child:Destroy()
-        end
+local function disconnectAll()
+    for _, c in ipairs(Connections) do
+        pcall(function() c:Disconnect() end)
     end
-    ScreenGui:Destroy()
-    print("[Notrack] Script Unloaded")
+    Connections = {}
+end
+
+-- ============================================================
+-- UTIL
+-- ============================================================
+local function new(className, props, parent)
+    local inst = Instance.new(className)
+    for k, v in pairs(props or {}) do inst[k] = v end
+    if parent then inst.Parent = parent end
+    return inst
+end
+
+local function corner(inst, r)
+    new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, inst)
+    return inst
+end
+
+local function stroke(inst, color, thickness)
+    new("UIStroke", { Color = color or Color3.fromRGB(60,60,70), Thickness = thickness or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, inst)
+    return inst
+end
+
+local function getChar()
+    return LocalPlayer.Character
+end
+
+local function getHumanoid(char)
+    char = char or getChar()
+    return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot(char)
+    char = char or getChar()
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function alive(char)
+    local hum = getHumanoid(char)
+    return hum and hum.Health > 0
+end
+
+-- ============================================================
+-- ROOT GUI
+-- ============================================================
+local ScreenGui = new("ScreenGui", {
+    Name = "PitPvP_Deashou1",
+    ResetOnSpawn = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, CoreGui)
+
+UI.root = ScreenGui
+
+local Main = new("Frame", {
+    Name = "Main",
+    Size = UDim2.new(0, 560, 0, 400),
+    Position = UDim2.new(0.5, -280, 0.5, -200),
+    BackgroundColor3 = Color3.fromRGB(18, 18, 24),
+    BorderSizePixel = 0,
+    Active = true,
+    Draggable = true,
+}, ScreenGui)
+corner(Main, 12)
+stroke(Main, Color3.fromRGB(70, 70, 90), 1)
+UI.main = Main
+
+-- Title bar
+local TitleBar = new("Frame", {
+    Name = "TitleBar",
+    Size = UDim2.new(1, 0, 0, 40),
+    BackgroundColor3 = Color3.fromRGB(24, 24, 32),
+    BorderSizePixel = 0,
+}, Main)
+corner(TitleBar, 12)
+new("Frame", { -- square off bottom corners of title bar
+    Size = UDim2.new(1, 0, 0, 12),
+    Position = UDim2.new(0, 0, 1, -12),
+    BackgroundColor3 = Color3.fromRGB(24, 24, 32),
+    BorderSizePixel = 0,
+}, TitleBar)
+
+local Title = new("TextLabel", {
+    Size = UDim2.new(1, -80, 1, 0),
+    Position = UDim2.new(0, 16, 0, 0),
+    BackgroundTransparency = 1,
+    Text = "PIT PVP  ·  @deashou1 private",
+    TextColor3 = Color3.fromRGB(235, 235, 245),
+    TextSize = 16,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, TitleBar)
+
+local CloseBtn = new("TextButton", {
+    Size = UDim2.new(0, 28, 0, 28),
+    Position = UDim2.new(1, -36, 0.5, -14),
+    BackgroundColor3 = Color3.fromRGB(60, 30, 30),
+    BorderSizePixel = 0,
+    Text = "×",
+    TextColor3 = Color3.fromRGB(255, 120, 120),
+    TextSize = 18,
+    Font = Enum.Font.GothamBold,
+}, TitleBar)
+corner(CloseBtn, 6)
+CloseBtn.MouseButton1Click:Connect(function()
+    UI.root.Enabled = false
 end)
 
--- Элементы управления
-local function CreateToggle(Name, Parent, Callback)
-    local Container = Instance.new("Frame")
-    Container.Size = UDim2.new(1, -20, 0, 40)
-    Container.Position = UDim2.new(0, 10, 0, 0)
-    Container.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
-    Container.BorderSizePixel = 0
-    Container.Parent = Parent
+-- Tab strip (left)
+local TabStrip = new("Frame", {
+    Size = UDim2.new(0, 130, 1, -40),
+    Position = UDim2.new(0, 0, 0, 40),
+    BackgroundColor3 = Color3.fromRGB(18, 18, 24),
+    BorderSizePixel = 0,
+}, Main)
 
-    local Label = Instance.new("TextLabel")
-    Label.Size = UDim2.new(0, 100, 1, 0)
-    Label.Position = UDim2.new(0, 10, 0, 0)
-    Label.BackgroundTransparency = 1
-    Label.Text = Name
-    Label.TextColor3 = Color3.fromRGB(200, 200, 200)
-    Label.Font = Enum.Font.GothamSemibold
-    Label.TextSize = 14
-    Label.Parent = Container
+local Content = new("Frame", {
+    Size = UDim2.new(1, -130, 1, -40),
+    Position = UDim2.new(0, 130, 0, 40),
+    BackgroundColor3 = Color3.fromRGB(22, 22, 30),
+    BorderSizePixel = 0,
+}, Main)
+corner(Content, 10)
 
-    local ToggleBg = Instance.new("Frame")
-    ToggleBg.Size = UDim2.new(0, 40, 0, 20)
-    ToggleBg.Position = UDim2.new(1, -50, 0.5, -10)
-    ToggleBg.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-    ToggleBg.BorderSizePixel = 0
-    ToggleBg.Parent = Container
-
-    local ToggleKnob = Instance.new("Frame")
-    ToggleKnob.Size = UDim2.new(0, 16, 0, 16)
-    ToggleKnob.Position = UDim2.new(0, 2, 0.5, -8)
-    ToggleKnob.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
-    ToggleKnob.BorderSizePixel = 0
-    ToggleKnob.Parent = ToggleBg
-
-    local Toggle = Instance.new("TextButton")
-    Toggle.Size = UDim2.new(1, 0, 1, 0)
-    Toggle.BackgroundTransparency = 1
-    Toggle.Text = ""
-    Toggle.Parent = Container
-
-    local IsOn = false
-    Toggle.MouseButton1Click:Connect(function()
-        IsOn = not IsOn
-        if IsOn then
-            ToggleKnob.Position = UDim2.new(0, 22, 0.5, -8)
-            ToggleKnob.BackgroundColor3 = Color3.fromRGB(0, 255, 100)
-            ToggleBg.BackgroundColor3 = Color3.fromRGB(0, 100, 50)
-        else
-            ToggleKnob.Position = UDim2.new(0, 2, 0.5, -8)
-            ToggleKnob.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
-            ToggleBg.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-        end
-        if Callback then Callback(IsOn) end
-    end)
-
-    return { Set = function(val) IsOn = val; ToggleMouseButton1Click() end }
+-- ============================================================
+-- WIDGET FACTORY
+-- ============================================================
+local function makeSection(parent, y, text)
+    local lbl = new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 24),
+        Position = UDim2.new(0, 12, 0, y),
+        BackgroundTransparency = 1,
+        Text = text,
+        TextColor3 = Color3.fromRGB(140, 140, 160),
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, parent)
+    return y + 26
 end
 
-local function CreateSlider(Name, Parent, Min, Max, Default, Callback)
-    local Container = Instance.new("Frame")
-    Container.Size = UDim2.new(1, -20, 0, 50)
-    Container.Position = UDim2.new(0, 10, 0, 0)
-    Container.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
-    Container.BorderSizePixel = 0
-    Container.Parent = Parent
+local function makeToggle(parent, y, label, getter, setter)
+    local row = new("Frame", {
+        Size = UDim2.new(1, -24, 0, 34),
+        Position = UDim2.new(0, 12, 0, y),
+        BackgroundColor3 = Color3.fromRGB(30, 30, 40),
+        BorderSizePixel = 0,
+    }, parent)
+    corner(row, 6)
+    new("TextLabel", {
+        Size = UDim2.new(1, -60, 1, 0),
+        Position = UDim2.new(0, 12, 0, 0),
+        BackgroundTransparency = 1,
+        Text = label,
+        TextColor3 = Color3.fromRGB(220, 220, 230),
+        TextSize = 13,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
+    local sw = new("Frame", {
+        Size = UDim2.new(0, 40, 0, 20),
+        Position = UDim2.new(1, -52, 0.5, -10),
+        BackgroundColor3 = Color3.fromRGB(50, 50, 62),
+        BorderSizePixel = 0,
+    }, row)
+    corner(sw, 10)
+    local knob = new("Frame", {
+        Size = UDim2.new(0, 16, 0, 16),
+        Position = UDim2.new(0, 2, 0.5, -8),
+        BackgroundColor3 = Color3.fromRGB(230, 230, 240),
+        BorderSizePixel = 0,
+    }, sw)
+    corner(knob, 8)
 
-    local Label = Instance.new("TextLabel")
-    Label.Size = UDim2.new(0, 100, 0, 20)
-    Label.Position = UDim2.new(0, 10, 0, 5)
-    Label.BackgroundTransparency = 1
-    Label.Text = Name .. ": " .. Default
-    Label.TextColor3 = Color3.fromRGB(200, 200, 200)
-    Label.Font = Enum.Font.GothamSemibold
-    Label.TextSize = 14
-    Label.Parent = Container
+    local function refresh()
+        local on = getter()
+        TweenService:Create(sw, TweenInfo.new(0.15), {
+            BackgroundColor3 = on and Color3.fromRGB(80, 200, 120) or Color3.fromRGB(50, 50, 62),
+        }):Play()
+        TweenService:Create(knob, TweenInfo.new(0.15), {
+            Position = on and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8),
+        }):Play()
+    end
 
-    local SliderBg = Instance.new("Frame")
-    SliderBg.Size = UDim2.new(1, -20, 0, 10)
-    SliderBg.Position = UDim2.new(0, 10, 1, -10)
-    SliderBg.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
-    SliderBg.BorderSizePixel = 0
-    SliderBg.Parent = Container
-
-    local SliderFill = Instance.new("Frame")
-    SliderFill.Size = UDim2.new(0, 100, 1, 0)
-    SliderFill.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
-    SliderFill.BorderSizePixel = 0
-    SliderFill.Parent = SliderBg
-
-    local SliderBtn = Instance.new("TextButton")
-    SliderBtn.Size = UDim2.new(1, 0, 1, 0)
-    SliderBtn.BackgroundTransparency = 1
-    SliderBtn.Text = ""
-    SliderBtn.Parent = SliderBg
-
-    local CurrentVal = Default
-    SliderBtn.MouseButton1Down:Connect(function()
-        local StartX = Mouse.X
-        local StartVal = CurrentVal
-        local TotalWidth = SliderBg.AbsoluteSize.X
-        
-        while UserInputService.MouseMovement and SliderBtn:IsAncestorOf(UserInputService:GetMouse().Parent) do
-            local Delta = UserInputService:GetMouse().X - StartX
-            local Percent = math.clamp(Delta / TotalWidth, 0, 1)
-            CurrentVal = math.floor(Min + (Percent * (Max - Min)))
-            
-            SliderFill.Size = UDim2.new(Percent, 0, 1, 0)
-            Label.Text = Name .. ": " .. CurrentVal
-            
-            if Callback then Callback(CurrentVal) end
-            wait()
-        end
+    local btn = new("TextButton", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+    }, row)
+    btn.MouseButton1Click:Connect(function()
+        setter(not getter())
+        refresh()
     end)
-    
-    return { Set = function(v) 
-        CurrentVal = v 
-        local Percent = (v - Min) / (Max - Min)
-        SliderFill.Size = UDim2.new(Percent, 0, 1, 0)
-        Label.Text = Name .. ": " .. v
-        if Callback then Callback(v) end
-    end }
+
+    refresh()
+    return y + 40, refresh
 end
 
--- Создание элементов в меню
-local ContentFrame = Instance.new("Frame")
-ContentFrame.Size = UDim2.new(1, 0, 1, -40)
-ContentFrame.Position = UDim2.new(0, 0, 0, 40)
-ContentFrame.BackgroundTransparency = 1
-ContentFrame.Parent = MainFrame
+local function makeSlider(parent, y, label, min, max, step, getter, setter)
+    local row = new("Frame", {
+        Size = UDim2.new(1, -24, 0, 48),
+        Position = UDim2.new(0, 12, 0, y),
+        BackgroundColor3 = Color3.fromRGB(30, 30, 40),
+        BorderSizePixel = 0,
+    }, parent)
+    corner(row, 6)
 
-local KillAuraToggle = CreateToggle("Kill Aura", ContentFrame, function(state) Settings.KillAura = state end)
-local ChamsToggle = CreateToggle("Chams (Enemy)", ContentFrame, function(state) Settings.Chams = state end)
-local FOVSlider = CreateSlider("FOV Radius", ContentFrame, 50, 500, 150, function(val) Settings.FOV = val end)
+    local nameLbl = new("TextLabel", {
+        Size = UDim2.new(0, 120, 0, 20),
+        Position = UDim2.new(0, 12, 0, 4),
+        BackgroundTransparency = 1,
+        Text = label,
+        TextColor3 = Color3.fromRGB(220, 220, 230),
+        TextSize = 13,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
 
--- --- ИГРОВАЯ ЛОГИКА ---
+    local valLbl = new("TextLabel", {
+        Size = UDim2.new(0, 60, 0, 20),
+        Position = UDim2.new(1, -72, 0, 4),
+        BackgroundTransparency = 1,
+        Text = tostring(getter()),
+        TextColor3 = Color3.fromRGB(120, 200, 255),
+        TextSize = 13,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Right,
+    }, row)
 
--- FOV Круг
-local FOVCircle = Instance.new("Frame")
-FOVCircle.AnchorPoint = Vector2.new(0.5, 0.5)
-FOVCircle.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-FOVCircle.BackgroundTransparency = 0.8
-FOVCircle.BorderSizePixel = 0
-FOVCircle.BorderColor3 = Color3.fromRGB(0, 255, 255)
-FOVCircle.BorderMode = Enum.BorderMode.Inset
-FOVCircle.Parent = ScreenGui
+    local track = new("Frame", {
+        Size = UDim2.new(1, -24, 0, 6),
+        Position = UDim2.new(0, 12, 0, 30),
+        BackgroundColor3 = Color3.fromRGB(50, 50, 62),
+        BorderSizePixel = 0,
+    }, row)
+    corner(track, 3)
 
--- Обновление размера FOV
-FOVSlider:Set(Settings.FOV)
+    local fill = new("Frame", {
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = Color3.fromRGB(120, 200, 255),
+        BorderSizePixel = 0,
+    }, track)
+    corner(fill, 3)
 
--- Chams Logic
-local OriginalColors = {}
-game:GetService("Debris"):AddItem(FOVCircle, 0)
+    local function setFill(v)
+        local pct = (v - min) / (max - min)
+        fill.Size = UDim2.new(math.clamp(pct, 0, 1), 0, 1, 0)
+        valLbl.Text = tostring(v)
+    end
+    setFill(getter())
 
-RunService.RenderStepped:Connect(function()
-    if Settings.Unloaded then return end
+    local dragging = false
+    local btn = new("TextButton", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+    }, row)
+    btn.MouseButton1Down:Connect(function() dragging = true end)
+    addConn(UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+    end))
+    addConn(UserInputService.InputChanged:Connect(function(inp)
+        if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = (inp.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X
+            local raw = min + (max - min) * math.clamp(rel, 0, 1)
+            local snapped = math.floor(raw / step + 0.5) * step
+            snapped = math.clamp(snapped, min, max)
+            setter(snapped)
+            setFill(snapped)
+        end
+    end))
 
-    -- Обновляем позицию и размер FOV
-    FOVCircle.Position = UDim2.new(0, Mouse.X, 0, Mouse.Y)
-    local Size = Settings.FOV * 2
-    FOVCircle.Size = UDim2.new(0, Size, 0, Size)
-    FOVCircle.Visible = true -- Всегда видим для красоты
+    return y + 54
+end
 
-    if Settings.Chams then
-        for _, Player in ipairs(Players:GetPlayers()) do
-            if Player ~= LocalPlayer and Player.Character and Player.Character:FindFirstChild("HumanoidRootPart") then
-                local Character = Player.Character
-                local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-                
-                if Humanoid and Humanoid.Health > 0 then
-                    -- Сохраняем оригинальные цвета при первом заходе
-                    if not OriginalColors[Character] then
-                        OriginalColors[Character] = {}
-                        for _, Part in ipairs(Character:GetChildren()) do
-                            if Part:IsA("BasePart") then
-                                OriginalColors[Character][Part] = {
-                                    BrickColor = Part.BrickColor,
-                                    Transparency = Part.Transparency,
-                                    Material = Part.Material
-                                }
-                            end
-                        end
-                    end
+local function makeDropdown(parent, y, label, options, getter, setter)
+    local row = new("Frame", {
+        Size = UDim2.new(1, -24, 0, 34),
+        Position = UDim2.new(0, 12, 0, y),
+        BackgroundColor3 = Color3.fromRGB(30, 30, 40),
+        BorderSizePixel = 0,
+    }, parent)
+    corner(row, 6)
+    new("TextLabel", {
+        Size = UDim2.new(0, 120, 1, 0),
+        Position = UDim2.new(0, 12, 0, 0),
+        BackgroundTransparency = 1,
+        Text = label,
+        TextColor3 = Color3.fromRGB(220, 220, 230),
+        TextSize = 13,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
+    local cur = new("TextButton", {
+        Size = UDim2.new(0, 110, 0, 24),
+        Position = UDim2.new(1, -122, 0.5, -12),
+        BackgroundColor3 = Color3.fromRGB(45, 45, 58),
+        BorderSizePixel = 0,
+        Text = getter(),
+        TextColor3 = Color3.fromRGB(220, 220, 230),
+        TextSize = 12,
+        Font = Enum.Font.Gotham,
+    }, row)
+    corner(cur, 5)
 
-                    -- Применяем Chams (Красный цвет)
-                    for _, Part in ipairs(Character:GetChildren()) do
-                        if Part:IsA("BasePart") and not Part:IsA("SpawnLocation") then
-                            Part.BrickColor = BrickColor.new("Bright red")
-                            Part.Transparency = 0.5 -- Полупрозрачность
-                            Part.Material = Enum.Material.Neon
-                        end
+    local list = new("Frame", {
+        Size = UDim2.new(0, 110, 0, #options * 24),
+        Position = UDim2.new(1, -122, 1, 4),
+        BackgroundColor3 = Color3.fromRGB(38, 38, 50),
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 5,
+    }, row)
+    corner(list, 6)
+    for i, opt in ipairs(options) do
+        local b = new("TextButton", {
+            Size = UDim2.new(1, 0, 0, 24),
+            Position = UDim2.new(0, 0, 0, (i - 1) * 24),
+            BackgroundTransparency = 1,
+            Text = opt,
+            TextColor3 = Color3.fromRGB(220, 220, 230),
+            TextSize = 12,
+            Font = Enum.Font.Gotham,
+            ZIndex = 6,
+        }, list)
+        b.MouseButton1Click:Connect(function()
+            setter(opt)
+            cur.Text = opt
+            list.Visible = false
+        end)
+    end
+    cur.MouseButton1Click:Connect(function()
+        list.Visible = not list.Visible
+    end)
+    return y + 40
+end
+
+local function makeButton(parent, y, text, color, callback)
+    local b = new("TextButton", {
+        Size = UDim2.new(1, -24, 0, 36),
+        Position = UDim2.new(0, 12, 0, y),
+        BackgroundColor3 = color or Color3.fromRGB(60, 90, 140),
+        BorderSizePixel = 0,
+        Text = text,
+        TextColor3 = Color3.fromRGB(240, 240, 250),
+        TextSize = 14,
+        Font = Enum.Font.GothamBold,
+    }, parent)
+    corner(b, 6)
+    b.MouseButton1Click:Connect(callback)
+    return y + 42
+end
+
+-- ============================================================
+-- TAB SYSTEM
+-- ============================================================
+local Tabs = {}
+local ActiveTab = nil
+
+local function createTab(name, iconText)
+    local btn = new("TextButton", {
+        Size = UDim2.new(1, -12, 0, 36),
+        Position = UDim2.new(0, 6, 0, 8 + (#Tabs) * 44),
+        BackgroundColor3 = Color3.fromRGB(28, 28, 38),
+        BorderSizePixel = 0,
+        Text = "  " .. name,
+        TextColor3 = Color3.fromRGB(200, 200, 215),
+        TextSize = 13,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, TabStrip)
+    corner(btn, 6)
+
+    local page = new("Frame", {
+        Size = UDim2.new(1, -24, 1, -24),
+        Position = UDim2.new(0, 12, 0, 12),
+        BackgroundTransparency = 1,
+        Visible = false,
+    }, Content)
+
+    local function activate()
+        if ActiveTab then ActiveTab.page.Visible = false; ActiveTab.btn.BackgroundColor3 = Color3.fromRGB(28, 28, 38) end
+        page.Visible = true
+        btn.BackgroundColor3 = Color3.fromRGB(45, 60, 90)
+        ActiveTab = { btn = btn, page = page }
+    end
+
+    btn.MouseButton1Click:Connect(activate)
+    table.insert(Tabs, { btn = btn, page = page, activate = activate })
+    return page
+end
+
+-- ============================================================
+-- COMBAT TAB
+-- ============================================================
+local combatPage = createTab("Combat")
+do
+    local y = 8
+    y = makeSection(combatPage, y, "KILL AURA")
+    y = makeToggle(combatPage, y, "Enable Kill Aura", function() return Config.KillAura end, function(v) Config.KillAura = v end)
+    y = makeSlider(combatPage, y, "Range", 5, 50, 1, function() return Config.KillAuraRange end, function(v) Config.KillAuraRange = v end)
+    y = makeSlider(combatPage, y, "Delay", 0.02, 0.5, 0.02, function() return Config.KillAuraDelay end, function(v) Config.KillAuraDelay = v end)
+    y = makeToggle(combatPage, y, "Team Check", function() return Config.KillAuraTeamCheck end, function(v) Config.KillAuraTeamCheck = v end)
+
+    y = y + 8
+    y = makeSection(combatPage, y, "AIMBOT")
+    y = makeToggle(combatPage, y, "Enable Aimbot", function() return Config.Aimbot end, function(v) Config.Aimbot = v end)
+    y = makeSlider(combatPage, y, "Smoothness", 0.02, 1, 0.02, function() return Config.AimbotSmooth end, function(v) Config.AimbotSmooth = v end)
+    y = makeSlider(combatPage, y, "FOV", 30, 300, 5, function() return Config.AimbotFOV end, function(v) Config.AimbotFOV = v end)
+    y = makeDropdown(combatPage, y, "Target Part", {"Head", "HumanoidRootPart", "Torso"}, function() return Config.AimbotPart end, function(v) Config.AimbotPart = v end)
+end
+
+-- ============================================================
+-- ESP TAB
+-- ============================================================
+local espPage = createTab("ESP")
+do
+    local y = 8
+    y = makeSection(espPage, y, "CHAMS")
+    y = makeToggle(espPage, y, "Enable Chams", function() return Config.Chams end, function(v)
+        Config.Chams = v
+        if not v then
+            -- clear existing
+            for plr, hl in pairs(Highlights) do pcall(function() hl:Destroy() end) end
+            Highlights = {}
+            for plr, map in pairs(SavedMats) do
+                for part, data in pairs(map) do
+                    if part and part.Parent then
+                        pcall(function() part.Material = data.Material; part.Color = data.Color end)
                     end
                 end
+            end
+            SavedMats = {}
+        end
+    end)
+    y = makeDropdown(espPage, y, "Mode", {"Highlight", "Material"}, function() return Config.ChamsMode end, function(v) Config.ChamsMode = v end)
+    y = makeSlider(espPage, y, "Fill Alpha", 0, 1, 0.05, function() return Config.ChamsFillAlpha end, function(v) Config.ChamsFillAlpha = v end)
+    y = makeToggle(espPage, y, "Through Walls", function() return Config.ChamsThroughWalls end, function(v)
+        Config.ChamsThroughWalls = v
+        for _, hl in pairs(Highlights) do
+            if hl and hl.Parent then
+                hl.DepthMode = v and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+            end
+        end
+    end)
+    new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 40),
+        Position = UDim2.new(0, 12, 0, y + 4),
+        BackgroundTransparency = 1,
+        Text = "Chams apply to every player in the server. Highlight mode renders through walls; Material mode recolors the body parts.",
+        TextColor3 = Color3.fromRGB(150, 150, 170),
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+    }, espPage)
+end
+
+-- ============================================================
+-- MOVEMENT TAB
+-- ============================================================
+local movePage = createTab("Movement")
+do
+    local y = 8
+    y = makeSection(movePage, y, "SPEED")
+    y = makeToggle(movePage, y, "Enable Speed", function() return Config.SpeedEnabled end, function(v)
+        Config.SpeedEnabled = v
+        if not v then
+            local hum = getHumanoid()
+            if hum then hum.WalkSpeed = 16 end
+        end
+    end)
+    y = makeSlider(movePage, y, "Speed Value", 16, 200, 1, function() return Config.Speed end, function(v) Config.Speed = v end)
+    y = makeToggle(movePage, y, "Speed Bypass", function() return Config.SpeedBypass end, function(v) Config.SpeedBypass = v end)
+    new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 50),
+        Position = UDim2.new(0, 12, 0, y + 4),
+        BackgroundTransparency = 1,
+        Text = "Bypass re-applies WalkSpeed on Heartbeat and splits large values into sub-steps so basic anti-cheat checks are less likely to catch the jump.",
+        TextColor3 = Color3.fromRGB(150, 150, 170),
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+    }, movePage)
+end
+
+-- ============================================================
+-- SETTINGS TAB
+-- ============================================================
+local settingsPage = createTab("Settings")
+do
+    local y = 8
+    y = makeSection(settingsPage, y, "CONFIG")
+
+    local function serialize()
+        local out = {}
+        for k, v in pairs(Config) do
+            if typeof(v) == "Color3" then
+                out[k] = { __color = true, r = v.R, g = v.G, b = v.B }
+            else
+                out[k] = v
+            end
+        end
+        return out
+    end
+
+    local function deserialize(tbl)
+        for k, v in pairs(tbl) do
+            if type(v) == "table" and v.__color then
+                Config[k] = Color3.new(v.r, v.g, v.b)
+            else
+                Config[k] = v
+            end
+        end
+    end
+
+    y = makeButton(settingsPage, y, "Save Config", Color3.fromRGB(60, 120, 80), function()
+        local ok = pcall(function()
+            if writefile then
+                writefile("pitpvp_deashou1.json", game:GetService("HttpService"):JSONEncode(serialize()))
+            end
+        end)
+        if not ok then
+            warn("[@deashou1 private] writefile unavailable in this executor; config not persisted.")
+        end
+    end)
+    y = makeButton(settingsPage, y, "Load Config", Color3.fromRGB(80, 90, 140), function()
+        local ok = pcall(function()
+            if readfile and isfile and isfile("pitpvp_deashou1.json") then
+                local data = readfile("pitpvp_deashou1.json")
+                local tbl = game:GetService("HttpService"):JSONDecode(data)
+                deserialize(tbl)
+            end
+        end)
+        if not ok then
+            warn("[@deashou1 private] readfile unavailable in this executor; config not loaded.")
+        end
+    end)
+    y = makeButton(settingsPage, y, "Unload Script", Color3.fromRGB(140, 50, 50), function()
+        Running = false
+        disconnectAll()
+
+        -- restore speed
+        local hum = getHumanoid()
+        if hum then hum.WalkSpeed = 16 end
+
+        -- restore chams
+        for plr, hl in pairs(Highlights) do pcall(function() hl:Destroy() end) end
+        Highlights = {}
+        for plr, map in pairs(SavedMats) do
+            for part, data in pairs(map) do
+                if part and part.Parent then
+                    pcall(function() part.Material = data.Material; part.Color = data.Color end)
+                end
+            end
+        end
+        SavedMats = {}
+
+        pcall(function() ScreenGui:Destroy() end)
+    end)
+
+    new("TextLabel", {
+        Size = UDim2.new(1, -24, 0, 60),
+        Position = UDim2.new(0, 12, 0, y + 4),
+        BackgroundTransparency = 1,
+        Text = "Save/Load uses writefile/readfile if your executor supports it. Unload destroys the GUI, stops every loop, and restores WalkSpeed and Chams materials.",
+        TextColor3 = Color3.fromRGB(150, 150, 170),
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+    }, settingsPage)
+end
+
+Tabs[1].activate()
+
+-- ============================================================
+-- KILL AURA
+-- ============================================================
+local function getNearestPlayer(range)
+    local root = getRoot()
+    if not root then return nil end
+    local best, bestDist = nil, range
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and alive(plr.Character) then
+            if Config.KillAuraTeamCheck and plr.Team == LocalPlayer.Team then continue end
+            local r = plr.Character:FindFirstChild("HumanoidRootPart")
+            if r then
+                local d = (r.Position - root.Position).Magnitude
+                if d < bestDist then best, bestDist = plr, d end
+            end
+        end
+    end
+    return best
+end
+
+local function swingAt(target)
+    local char = getChar()
+    if not char then return end
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool then
+        -- try tool's own activation
+        pcall(function() tool:Activate() end)
+        -- try common remote names inside the tool
+        for _, name in ipairs({"Attack", "Swing", "Hit", "Activate", "Fire", "RemoteEvent", "Remote"}) do
+            local remote = tool:FindFirstChild(name, true)
+            if remote and remote:IsA("RemoteEvent") then
+                pcall(function() remote:FireServer() end)
+            end
+        end
+    end
+    -- also try the character's own remote (some games use Character.Remote)
+    local remote = char:FindFirstChild("Remote", true)
+    if remote and remote:IsA("RemoteEvent") then
+        pcall(function() remote:FireServer() end)
+    end
+end
+
+local lastSwing = 0
+addConn(RunService.Heartbeat:Connect(function()
+    if not Running or not Config.KillAura then return end
+    local now = tick()
+    if now - lastSwing < Config.KillAuraDelay then return end
+    local target = getNearestPlayer(Config.KillAuraRange)
+    if target then
+        lastSwing = now
+        swingAt(target)
+    end
+end))
+
+-- ============================================================
+-- AIMBOT
+-- ============================================================
+local function getAimbotTarget()
+    local fov = Config.AimbotFOV
+    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local best, bestScore = nil, math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and alive(plr.Character) then
+            local part = plr.Character:FindFirstChild(Config.AimbotPart) or plr.Character:FindFirstChild("Head")
+            if part then
+                local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                if onScreen then
+                    local dist = (Vector2.new(pos.X, pos.Y) - screenCenter).Magnitude
+                    if dist < fov and dist < bestScore then
+                        best, bestScore = part, dist
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+addConn(RunService.RenderStepped:Connect(function(dt)
+    if not Running or not Config.Aimbot then return end
+    local part = getAimbotTarget()
+    if not part then return end
+    local camPos = Camera.CFrame.Position
+    local targetPos = part.Position
+    local desired = CFrame.lookAt(camPos, targetPos)
+    local alpha = math.clamp(1 - Config.AimbotSmooth, 0, 1)
+    Camera.CFrame = Camera.CFrame:Lerp(desired, alpha)
+end))
+
+-- ============================================================
+-- CHAMS (applies to every player)
+-- ============================================================
+local function removeChamFor(plr)
+    if Highlights[plr] then
+        pcall(function() Highlights[plr]:Destroy() end)
+        Highlights[plr] = nil
+    end
+    if SavedMats[plr] then
+        for part, data in pairs(SavedMats[plr]) do
+            if part and part.Parent then
+                pcall(function() part.Material = data.Material; part.Color = data.Color end)
+            end
+        end
+        SavedMats[plr] = nil
+    end
+end
+
+local function applyChamTo(plr)
+    local char = plr.Character
+    if not char then return end
+    if Config.ChamsMode == "Highlight" then
+        if Highlights[plr] then return end
+        local hl = new("Highlight", {
+            Name = "PitPvP_Cham",
+            FillColor = Config.ChamsFill,
+            FillTransparency = 1 - Config.ChamsFillAlpha,
+            OutlineColor = Config.ChamsOutline,
+            OutlineSize = 1,
+            DepthMode = Config.ChamsThroughWalls and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded,
+            Parent = char,
+        })
+        Highlights[plr] = hl
+    else
+        if SavedMats[plr] then return end
+        local map = {}
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                map[part] = { Material = part.Material, Color = part.Color }
+                part.Material = Enum.Material.ForceField
+                part.Color = Config.ChamsFill
+            end
+        end
+        SavedMats[plr] = map
+    end
+end
+
+-- per-frame refresh of chams so new characters / respawns get picked up
+addConn(RunService.Heartbeat:Connect(function()
+    if not Running or not Config.Chams then return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            if plr.Character and alive(plr.Character) then
+                applyChamTo(plr)
+                -- update highlight colors live
+                local hl = Highlights[plr]
+                if hl and hl.Parent then
+                    hl.FillColor = Config.ChamsFill
+                    hl.FillTransparency = 1 - Config.ChamsFillAlpha
+                    hl.OutlineColor = Config.ChamsOutline
+                    hl.DepthMode = Config.ChamsThroughWalls and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+                end
+            else
+                removeChamFor(plr)
+            end
+        end
+    end
+    -- drop chams for players who left
+    for plr in pairs(Highlights) do
+        if not plr.Parent then removeChamFor(plr) end
+    end
+    for plr in pairs(SavedMats) do
+        if not plr.Parent then removeChamFor(plr) end
+    end
+end))
+
+-- handle players joining/leaving
+addConn(Players.PlayerRemoving:Connect(function(plr)
+    removeChamFor(plr)
+end))
+
+-- ============================================================
+-- SPEED + BYPASS
+-- ============================================================
+local lastApplied = 0
+addConn(RunService.Heartbeat:Connect(function()
+    if not Running or not Config.SpeedEnabled then return end
+    local hum = getHumanoid()
+    if not hum then return end
+    if Config.SpeedBypass then
+        -- split the value into sub-steps and reapply on a cadence
+        local now = tick()
+        if now - lastApplied >= 0.1 then
+            lastApplied = now
+            local target = Config.Speed
+            -- step up in increments of 8 to avoid a single obvious jump
+            local current = hum.WalkSpeed
+            if current < target then
+                hum.WalkSpeed = math.min(target, current + 8)
+            else
+                hum.WalkSpeed = target
             end
         end
     else
-        -- Возвращаем цвета, если чамс выключен
-        for Character, PartsData in pairs(OriginalColors) do
-            if Character and Character.Parent then
-                for Part, Data in pairs(PartsData) do
-                    if Part and Part.Parent then
-                        Part.BrickColor = Data.BrickColor
-                        Part.Transparency = Data.Transparency
-                        Part.Material = Data.Material
-                    end
-                end
-            end
-        end
-        table.clear(OriginalColors)
+        hum.WalkSpeed = Config.Speed
     end
+end))
 
-    -- Killaura Logic
-    if Settings.KillAura then
-        local Target = nil
-        local MinDist = math.huge
-        
-        for _, Player in ipairs(Players:GetPlayers()) do
-            if Player ~= LocalPlayer and Player.Character and Player.Character:FindFirstChild("Head") then
-                local Head = Player.Character.Head
-                -- Проверка дистанции (простая)
-                local Dist = (LocalPlayer.Character.Head.Position - Head.Position).Magnitude
-                
-                if Dist < Settings.Distance and Dist < MinDist then
-                    -- Проверка, находится ли голова в радиусе FOV
-                    local ScreenPos, OnScreen = Camera:WorldToViewportPoint(Head.Position)
-                    if OnScreen then
-                        local Center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-                        local DistFromCenter = (Vector2.new(ScreenPos.X, ScreenPos.Y) - Center).Magnitude
-                        
-                        if DistFromCenter <= Settings.FOV then
-                            MinDist = Dist
-                            Target = Head
-                        end
-                    end
-                end
-            end
-        end
-        
-        if Target then
-            -- Удар по цели (имитация клика мыши или использование ClickDetacher если есть)
-            -- Самый надежный способ без сторонних библиотек - эмуляция ввода или DirectHit
-            -- Используем простой Raycast для проверки линии огня
-            local Origin = LocalPlayer.Character.Head.Position
-            local Direction = (Target.Position - Origin).Unit * 1000
-            local Params = RaycastParams.new()
-            Params.FilterDescendantsInstances = {LocalPlayer.Character}
-            Params.FilterType = Enum.RaycastFilterType.Exclude
-            
-            local Hit = workspace:Raycast(Origin, Direction, Params)
-            
-            if Hit.Instance == Target or (Hit.Instance and Hit.Instance:IsDescendantOf(Target.Parent)) then
-                -- Наносим урон (эмулируем клик)
-                -- Если у персонажа есть инструмент или просто бьем рукой:
-                LocalPlayer.Character.Humanoid:TakeDamage(10) -- Быстрый дамаг через API (работает не везде, но часто проходит)
-                -- Или можно использовать Mouse.Button1Down/Up если нужно именно "кликанье"
-            end
-        end
+-- ============================================================
+-- MENU TOGGLE
+-- ============================================================
+addConn(UserInputService.InputBegan:Connect(function(inp, gameProcessed)
+    if gameProcessed then return end
+    if inp.KeyCode == Enum.KeyCode.RightShift then
+        UI.root.Enabled = not UI.root.Enabled
     end
-end)
+end))
 
--- Хелпер для камеры (так как переменная Camera может быть разной в разных играх)
-local Camera = workspace.CurrentCamera or workspace:FindFirstChild("Camera")
-if not Camera then
-    RunService.RenderStepped:Wait()
-    Camera = workspace.CurrentCamera
-end
+print("[@deashou1 private] Pit PvP loaded. RightShift toggles the menu.")
